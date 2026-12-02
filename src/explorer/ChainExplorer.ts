@@ -42,7 +42,7 @@ export interface ChainTransaction {
     value?: string;
     amount?: string;
     data?: any;
-    timestamp?: number;
+    timestamp?: number | string;
     gasLimit?: number;
     gasPrice?: string;
 }
@@ -92,29 +92,40 @@ export class ChainExplorer {
      * Current heights of both chains.
      */
     async getHeights(): Promise<{ dpos: number; pbft: number }> {
-        const [dpos, pbft] = await Promise.all([
-            this.client.getBlockHeight('DPOS'),
-            this.client.getBlockHeight('PBFT'),
-        ]);
+        const chains = await this.client.getAvailableConsensusTypes();
+        const dpos = chains.includes('DPOS') ? await this.client.getBlockHeight('DPOS') : 0;
+        const pbft = chains.includes('PBFT') ? await this.client.getBlockHeight('PBFT') : 0;
         return { dpos, pbft };
     }
 
+    /** Fetch every page exposed by /api/block/all (the server caps pages at 1000). */
+    async listAllBlocks(chain: ConsensusType, pageSize = 1000): Promise<ChainBlock[]> {
+        const blocksByIndex = new Map<number, ChainBlock>();
+        let offset = 0;
+        let total = Number.POSITIVE_INFINITY;
+        while (offset < total) {
+            const page = await this.listBlocks(chain, { limit: Math.min(pageSize, 1000), offset });
+            total = page.total;
+            for (const block of page.blocks) blocksByIndex.set(block.index, block);
+            if (page.blocks.length === 0) break;
+            offset += page.blocks.length;
+        }
+        return [...blocksByIndex.values()].sort((a, b) => a.index - b.index);
+    }
+
     /**
-     * Find a transaction by hash scanning recent blocks of both chains.
-     * Returns null when not found (too old for the window, or unknown hash).
+     * Find a transaction by hash scanning all paginated block history served by this node.
      */
     async findTransaction(
         hash: string,
         chains?: ConsensusType[]
     ): Promise<{ chain: ConsensusType; block: number; blockHash: string; tx: ChainTransaction } | null> {
-        // NOTE: only scan chains the target node actually serves — a
-        // single-chain node answers any header with its own chain, which
-        // would otherwise mislabel blocks (seen live: DPOS blocks as PBFT).
-        for (const chain of chains ?? (['DPOS', 'PBFT'] as ConsensusType[])) {
-            const { blocks } = await this.listBlocks(chain);
+        const needle = hash.toLowerCase().replace(/^0x/, '');
+        for (const chain of chains ?? await this.client.getAvailableConsensusTypes()) {
+            const blocks = await this.listAllBlocks(chain);
             for (const b of blocks) {
                 for (const tx of b.transactions || []) {
-                    if (tx.hash === hash) {
+                    if (tx.hash.toLowerCase().replace(/^0x/, '') === needle) {
                         return { chain, block: b.index, blockHash: b.hash, tx };
                     }
                 }
@@ -132,8 +143,8 @@ export class ChainExplorer {
         const needle = address.toLowerCase();
         const out: AddressMovement[] = [];
 
-        for (const chain of chains ?? (['DPOS', 'PBFT'] as ConsensusType[])) {
-            const { blocks } = await this.listBlocks(chain);
+        for (const chain of chains ?? await this.client.getAvailableConsensusTypes()) {
+            const blocks = await this.listAllBlocks(chain);
             for (const b of blocks) {
                 for (const tx of b.transactions || []) {
                     if ((tx.from || '').toLowerCase() === needle || (tx.to || '').toLowerCase() === needle) {

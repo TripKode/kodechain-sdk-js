@@ -38,7 +38,7 @@ describe('KodeChainClient', () => {
 
     describe('connect', () => {
         it('should set connected status on successful health check', async () => {
-            mockProvider.get.mockResolvedValue({ status: 'ok' });
+            mockProvider.get.mockResolvedValue({ health: { status: 'healthy', timestamp: 'now', checks: {} } });
 
             await client.connect();
             expect(client.isConnected()).toBe(true);

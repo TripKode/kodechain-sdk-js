@@ -66,19 +66,24 @@ describe('FASE 4 — Provider Failover Multi-RPC', () => {
         await alive.close();
     });
 
-    it('encadena rotaciones a través de varios nodos muertos', async () => {
+    it('no retransmite una escritura después de un timeout de conexión', async () => {
         const dead1 = await deadPort();
-        const dead2 = await deadPort();
-        const alive = await startServer();
+        let writeCount = 0;
+        const alive = await startServer((_req, res) => {
+            writeCount++;
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true }));
+        });
 
         const provider = new Provider({
             baseURL: dead1,
-            baseURLs: [dead1, dead2, alive.url],
+            baseURLs: [dead1, alive.url],
+            retries: 0,
         });
 
-        const result = await provider.post('/api/transaction/create', { hello: 'world' });
-        expect(result).toEqual({ ok: true });
-        expect(provider.getBaseURL()).toBe(alive.url);
+        await expect(provider.post('/api/transaction/create', { hello: 'world' })).rejects.toThrow();
+        expect(writeCount).toBe(0);
+        expect(provider.getNodeHealth()[0].alive).toBe(false);
 
         await alive.close();
     });
@@ -122,21 +127,28 @@ describe('FASE 4 — Provider Failover Multi-RPC', () => {
     });
 
     it('NO rota ante errores HTTP (4xx): el nodo está vivo respondiendo', async () => {
+        let fallbackRequests = 0;
         const alive = await startServer((_req, res) => {
             res.writeHead(404, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ message: 'no existe' }));
         });
+        const fallback = await startServer((_req, res) => {
+            fallbackRequests++;
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true }));
+        });
 
         const provider = new Provider({
             baseURL: alive.url,
-            baseURLs: [alive.url], // solo 1: aislamos la semántica de error
-            retries: 0,
+            baseURLs: [alive.url, fallback.url],
         });
 
         await expect(provider.get('/api/inexistente')).rejects.toThrow(NetworkError);
         expect(provider.getNodeHealth()[0].alive).toBe(true);
+        expect(fallbackRequests).toBe(0);
 
         await alive.close();
+        await fallback.close();
     });
 
     it('resucita un nodo tras re-sonder (muerto → vivo)', async () => {

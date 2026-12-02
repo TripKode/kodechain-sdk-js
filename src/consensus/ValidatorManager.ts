@@ -3,8 +3,22 @@
  */
 
 import { KodeChainClient } from '../core';
-import type { Validator, RegisterValidatorOptions, TransactionReceipt } from '../types';
-import { validateAddress, validateRequired } from '../utils';
+import type { Validator, RegisterValidatorOptions } from '../types';
+import { utf8Bytes, validateAddress, validateRequired } from '../utils';
+
+export interface ValidatorRegistrationResponse {
+    success: boolean;
+    message?: string;
+    validator?: Validator;
+    error?: string;
+}
+
+export interface ValidatorOperationResponse {
+    success: boolean;
+    message?: string;
+    address?: string;
+    error?: string;
+}
 
 export class ValidatorManager {
     private client: KodeChainClient;
@@ -71,31 +85,44 @@ export class ValidatorManager {
     /**
      * Register a new validator
      */
-    async register(options: RegisterValidatorOptions): Promise<TransactionReceipt> {
+    async register(options: RegisterValidatorOptions): Promise<ValidatorRegistrationResponse> {
         validateRequired(options.address, 'address');
         validateRequired(options.name, 'name');
         validateRequired(options.stakeAmount, 'stakeAmount');
         validateAddress(options.address);
+        const wallet = options.wallet ?? this.client.getSigner().getWallet();
+        if (!wallet) throw new Error('A signing wallet is required to register a validator.');
+        if (wallet.address.toLowerCase() !== options.address.toLowerCase()) {
+            throw new Error('The registration address must match the signing wallet.');
+        }
+        const nodeId = options.nodeId || options.address;
+        if (nodeId.toLowerCase() !== options.address.toLowerCase()) {
+            throw new Error('nodeId must match the validator wallet address.');
+        }
+        const message = `KODECHAIN-VALIDATOR-REGISTRATION|${options.address.toLowerCase()}|${nodeId.toLowerCase()}|${options.stakeAmount}`;
+        const signature = await wallet.sign(utf8Bytes(message));
 
-        return this.client.getProvider().post<TransactionReceipt>('/api/validator/register', {
+        return this.client.getProvider().post<ValidatorRegistrationResponse>('/api/validator/register', {
             validator_address: options.address,
             validator_name: options.name,
             consensus_type: options.consensusType,
             stake_amount: options.stakeAmount,
             description: options.description || '',
             http_url: options.httpUrl || '',
-            node_id: options.nodeId || '',
+            node_id: nodeId,
+            public_key: stripHexPrefix(wallet.getPublicKey()),
+            signature: stripHexPrefix(signature),
         });
     }
 
     /**
      * Activate a validator
      */
-    async activate(address: string): Promise<TransactionReceipt> {
+    async activate(address: string): Promise<ValidatorOperationResponse> {
         validateAddress(address);
         return this.client
             .getProvider()
-            .post<TransactionReceipt>(`/api/validator/activate`, {
+            .post<ValidatorOperationResponse>('/api/validator/activate', {
                 validator_address: address
             });
     }
@@ -103,13 +130,30 @@ export class ValidatorManager {
     /**
      * Deactivate a validator
      */
-    async deactivate(address: string): Promise<TransactionReceipt> {
+    async deactivate(address: string): Promise<ValidatorOperationResponse> {
         validateAddress(address);
         return this.client
             .getProvider()
-            .post<TransactionReceipt>(`/api/validator/deactivate`, {
+            .post<ValidatorOperationResponse>('/api/validator/deactivate', {
                 validator_address: address
             });
+    }
+
+    /** Request a stake withdrawal with the wallet's owner signature. */
+    async unstake(address: string, wallet = this.client.getSigner().getWallet()): Promise<ValidatorOperationResponse> {
+        validateAddress(address);
+        if (!wallet || wallet.address.toLowerCase() !== address.toLowerCase()) {
+            throw new Error('A signing wallet matching the validator address is required.');
+        }
+        const nodeId = address;
+        const message = `KODECHAIN-VALIDATOR-UNSTAKE|${address.toLowerCase()}|${nodeId.toLowerCase()}`;
+        const signature = await wallet.sign(utf8Bytes(message));
+        return this.client.getProvider().post<ValidatorOperationResponse>('/api/validator/unstake', {
+            validator_address: address,
+            node_id: nodeId,
+            public_key: stripHexPrefix(wallet.getPublicKey()),
+            signature: stripHexPrefix(signature),
+        });
     }
 
     /**
@@ -178,14 +222,14 @@ export class ValidatorManager {
      * Get distribution of rewards
      */
     async getRewards(): Promise<any> {
-        return this.client.getProvider().get('/api/staking/rewards');
+        throw new Error('Validator reward listing is not exposed by the current engine API.');
     }
 
     /**
      * Trigger reward distribution (privileged)
      */
     async distributeRewards(): Promise<any> {
-        return this.client.getProvider().post('/api/rewards/distribute');
+        throw new Error('Validator reward distribution is not exposed by the current engine API.');
     }
 
     /**
@@ -194,7 +238,11 @@ export class ValidatorManager {
     async getTopByStake(limit: number = 10): Promise<Validator[]> {
         const validators = await this.list();
         return validators
-            .sort((a, b) => parseFloat(b.stakedAmount) - parseFloat(a.stakedAmount))
+            .sort((a, b) => Number(BigInt(b.stake_amount || '0') - BigInt(a.stake_amount || '0')))
             .slice(0, limit);
     }
+}
+
+function stripHexPrefix(value: string): string {
+    return value.replace(/^0x/i, '');
 }

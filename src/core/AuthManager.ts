@@ -23,6 +23,7 @@ export class AuthManager {
         try {
             await this.client.getProvider().get(`/api/smart-accounts/${wallet.address}`);
             this.currentWallet = wallet;
+            this.client.getSigner().setWallet(wallet);
             return wallet;
         } catch (error) {
             throw new Error(`Authentication failed: Account ${wallet.address} not found or node unreachable.`);
@@ -34,9 +35,9 @@ export class AuthManager {
      */
     async signup(): Promise<Wallet> {
         const wallet = Wallet.createRandom(this.client);
-        // Usually, in blockchain, signup means creating the account on-chain
-        // For KodeChain, we might need to register the public key
+        await this.client.getProvider().post('/api/smart-accounts', { address: wallet.address });
         this.currentWallet = wallet;
+        this.client.getSigner().setWallet(wallet);
         return wallet;
     }
 
@@ -45,6 +46,7 @@ export class AuthManager {
      */
     logout(): void {
         this.currentWallet = undefined;
+        this.client.getSigner().clearWallet();
     }
 
     /**

@@ -6,12 +6,12 @@ import { KodeChainClient } from '../core';
 
 export interface NodeStatus {
     node_id: string;
-    node_type: string;
-    version: string;
+    port: string | number;
     uptime: string;
-    peers: number;
-    block_height: number;
-    is_syncing: boolean;
+    smart_accounts: number;
+    mempool_stats: Record<string, unknown>;
+    p2p_stats: Record<string, unknown>;
+    timestamp: string;
 }
 
 export interface PeerInfo {
@@ -33,14 +33,16 @@ export class NetworkManager {
      * Get node status
      */
     async getStatus(): Promise<NodeStatus> {
-        return this.client.getProvider().get<NodeStatus>('/api/node/status');
+        const response = await this.client.getProvider().get<{ status: NodeStatus }>('/api/node/status');
+        return response.status;
     }
 
     /**
      * Get node health
      */
     async getHealth(): Promise<any> {
-        return this.client.getProvider().get('/api/node/health');
+        const response = await this.client.getProvider().get<{ health: any }>('/api/node/health');
+        return response.health;
     }
 
     /**

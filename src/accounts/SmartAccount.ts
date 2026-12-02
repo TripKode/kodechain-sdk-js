@@ -10,6 +10,7 @@ import {
     BillingInfo,
     InteropSettings,
     TransactionReceipt,
+    TransactionSubmission,
     ConsensusType,
 } from '../types';
 import { validateAddress, validateAmount } from '../utils';
@@ -122,14 +123,12 @@ export class SmartAccount {
     /**
      * Register a critical record
      */
-    async registerCriticalRecord(data: any): Promise<TransactionReceipt> {
-        return this.client.getProvider().post<TransactionReceipt>(
-            `/api/smart-accounts/${this.address}/records`,
-            {
-                recordType: data.type || 'generic',
-                content: typeof data === 'string' ? data : JSON.stringify(data),
-            }
-        );
+    async registerCriticalRecord(data: any): Promise<TransactionSubmission> {
+        return this.client.transactions.createCriticalRecord({
+            from: this.address,
+            record: typeof data === 'string' ? data : JSON.stringify(data),
+            recordType: data?.type || 'generic',
+        });
     }
 
     /**
@@ -145,14 +144,18 @@ export class SmartAccount {
     /**
      * Pay PBFT billing
      */
-    async payPBFTBilling(amount: string): Promise<TransactionReceipt> {
+    async payPBFTBilling(amount: string, transactionHash: string): Promise<{ success: boolean; message?: string }> {
         validateAmount(amount);
+        const numericAmount = Number(amount);
+        if (!Number.isSafeInteger(numericAmount) || numericAmount <= 0) {
+            throw new Error('Billing amount must be a positive safe integer in proton');
+        }
 
-        return this.client.getProvider().post<TransactionReceipt>(
+        return this.client.getProvider().post<{ success: boolean; message?: string }>(
             `/api/smart-accounts/${this.address}/payments`,
             {
-                amount: parseInt(amount),
-                transactionHash: 'internal_sdk_payment',
+                amount: numericAmount,
+                transactionHash,
             }
         );
     }
@@ -171,18 +174,14 @@ export class SmartAccount {
      * Enable cross-chain transfers
      */
     async enableCrossChain(): Promise<TransactionReceipt> {
-        return this.client.getProvider().post<TransactionReceipt>(
-            `/api/smart-accounts/${this.address}/interop/enable`
-        );
+        throw new Error('The engine does not expose an interoperability enable endpoint.');
     }
 
     /**
      * Disable cross-chain transfers
      */
     async disableCrossChain(): Promise<TransactionReceipt> {
-        return this.client.getProvider().post<TransactionReceipt>(
-            `/api/smart-accounts/${this.address}/interop/disable`
-        );
+        throw new Error('The engine does not expose an interoperability disable endpoint.');
     }
 
     /**
@@ -194,10 +193,14 @@ export class SmartAccount {
     ): Promise<TransactionReceipt> {
         validateAmount(amount);
 
+        const numericAmount = Number(amount);
+        if (!Number.isSafeInteger(numericAmount) || numericAmount <= 0) {
+            throw new Error('Cross-chain amount must be a positive safe integer in proton');
+        }
         return this.client.getProvider().post<TransactionReceipt>(
             `/api/smart-accounts/${this.address}/transfer`,
             {
-                amount: parseInt(amount),
+                amount: numericAmount,
                 direction,
             }
         );

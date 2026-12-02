@@ -4,13 +4,12 @@
 
 import { KodeChainClient } from '../core';
 import { Contract } from './Contract';
-import { DeployOptions, ABI, TransactionReceipt } from '../types';
+import { DeployOptions, ABI } from '../types';
 import { ContractDeploymentError } from '../errors';
 import {
     validateRequired,
     validateAddress,
     validateBytecode,
-    DEFAULT_CONSENSUS,
     CONSTANTS,
 } from '../utils';
 
@@ -32,24 +31,29 @@ export class ContractFactory {
         validateRequired(creator, 'creator');
         validateBytecode(bytecode);
         validateAddress(creator);
+        if (options.consensus === 'PBFT') {
+            throw new Error('Contract deployment is currently supported on DPOS only.');
+        }
+        if ((options.constructorArgs?.length ?? 0) > 0 || options.initParams || (options.value && BigInt(options.value) !== 0n)) {
+            throw new Error('The engine deployment endpoint does not execute constructor arguments or payable value.');
+        }
 
         const deployData = {
             bytecode,
-            abi: options.abi,
+            abi: options.abi ? JSON.stringify(options.abi) : undefined,
             creator,
-            constructorArgs: options.constructorArgs || [],
             name: options.name,
             version: options.version,
             gasLimit: options.gasLimit || CONSTANTS.DEFAULT_GAS_LIMIT,
             gasPrice: options.gasPrice || CONSTANTS.DEFAULT_GAS_PRICE,
-            value: options.value ? parseFloat(options.value.toString()) : 0,
-            consensus: options.consensus || DEFAULT_CONSENSUS,
         };
 
         try {
             const receipt = await this.client
                 .getProvider()
-                .post<TransactionReceipt>('/api/contracts/deploy', deployData);
+                .post<{ success: boolean; contractAddress?: string; transactionHash?: string; gasUsed?: number }>(
+                    '/api/contract/deploy', deployData
+                );
 
             if (!receipt.success || !receipt.contractAddress) {
                 throw new ContractDeploymentError('Contract deployment failed', {
@@ -77,7 +81,7 @@ export class ContractFactory {
 
         // Verify contract exists
         try {
-            await this.client.getProvider().get(`/api/contracts/${address}/info`);
+            await this.client.getProvider().get(`/api/contract/${address}`);
         } catch (error) {
             throw new ContractDeploymentError(`Contract not found at address ${address}`, {
                 address,
@@ -96,16 +100,14 @@ export class ContractFactory {
         validateRequired(bytecode, 'bytecode');
         validateBytecode(bytecode);
 
-        const estimateData = {
-            bytecode: options.bytecode,
-            constructorArgs: options.constructorArgs || [],
-            consensus: options.consensus || DEFAULT_CONSENSUS,
-        };
-
-        const response = await this.client
-            .getProvider()
-            .post<{ gasEstimate: number }>('/api/contracts/estimate-deploy-gas', estimateData);
-
-        return response.gasEstimate;
+        if (options.consensus === 'PBFT') {
+            throw new Error('Contract deployment gas estimation is currently DPOS only.');
+        }
+        const response = await this.client.gas.estimateGas({
+            consensusType: 'DPOS',
+            value: '0',
+            data: bytecode,
+        });
+        return response.safeGasLimit;
     }
 }

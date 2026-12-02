@@ -1,6 +1,6 @@
 {
   "name": "@kodechain/sdk-ts",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Official JavaScript/TypeScript SDK for KodeChain blockchain",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -20,10 +20,10 @@
     "format": "prettier --write src/**/*.ts",
     "type-check": "tsc --noEmit",
     "prepublishOnly": "npm run build",
-    "release": "scripts/release.sh",
-    "release:patch": "scripts/release.sh patch",
-    "release:minor": "scripts/release.sh minor",
-    "release:major": "scripts/release.sh major"
+    "release": "node scripts/release.cjs",
+    "release:patch": "node scripts/release.cjs patch",
+    "release:minor": "node scripts/release.cjs minor",
+    "release:major": "node scripts/release.cjs major"
   },
   "keywords": [
     "kodechain",

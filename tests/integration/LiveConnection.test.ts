@@ -1,34 +1,27 @@
 import { KodeChainClient } from '../../src/core/KodeChainClient';
-import { CONSTANTS } from '../../src/utils/constants';
+import { ConsensusType, NetworkName } from '../../src/types';
 
-/**
- * Live connection test to verify real-world connectivity
- * Can be run manually with: npx ts-node tests/integration/LiveConnection.test.ts
- */
-describe('Live Connection', () => {
-    it('should connect to a real node and fetch status', async () => {
-        const nodeUrl = process.env.KODECHAIN_NODE_URL || 'https://rpc-testnet.kodechain.io';
-        console.log(`🌐 Testing connection to: ${nodeUrl}`);
+/** Opt-in contract check: set KODECHAIN_NODE_URL to make failures fail CI. */
+const nodeUrl = process.env.KODECHAIN_NODE_URL;
+const liveTest = nodeUrl ? it : it.skip;
 
-        const client = new KodeChainClient({ nodeUrl });
+describe('Live engine API contract', () => {
+    liveTest('reports healthy status and a readable block height', async () => {
+        const network = (process.env.KODECHAIN_NETWORK || 'testnet') as NetworkName;
+        const consensus = (process.env.KODECHAIN_CONSENSUS || 'DPOS') as ConsensusType;
+        const client = new KodeChainClient({ nodeUrl: nodeUrl!, network, defaultConsensus: consensus });
 
-        try {
-            // 1. Connectivity
-            await client.connect();
-            expect(client.isConnected()).toBe(true);
+        await client.connect();
+        expect(client.isConnected()).toBe(true);
 
-            // 2. Node Status
-            const nodeInfo = await client.getNodeInfo();
-            expect(nodeInfo).toBeDefined();
+        const health = await client.getHealth();
+        expect(health.status).toBe('healthy');
 
-            // 3. Block Heights
-            const dposHeight = await client.getBlockHeight('DPOS');
-            expect(dposHeight).toBeDefined();
+        const node = await client.getNodeInfo();
+        expect(node.node_id).toBeTruthy();
 
-            console.log('\n🚀 Live Connection Test: SUCCESS');
-        } catch (error: any) {
-            console.warn('⚠️ Real node connection failed (skipping):', error.message);
-            // We don't fail CI if the testnet is down, but we warn
-        }
-    }, 30000); // 30s timeout
+        const height = await client.getBlockHeight(consensus);
+        expect(Number.isSafeInteger(height)).toBe(true);
+        expect(height).toBeGreaterThanOrEqual(0);
+    }, 30_000);
 });

@@ -25,16 +25,18 @@ export class SmartAccountManager {
      * Gets billing information for a smart account
      */
     async getBillingInfo(address: string): Promise<any> {
-        return this.client.getProvider().get(`/api/smart-accounts/${address}/billing`);
+        const response = await this.client.getProvider().get<{ billingInfo: any }>(`/api/smart-accounts/${address}/billing`);
+        return response.billingInfo;
     }
 
     /**
      * Adds a critical audit record to the account (stored on PBFT chain)
      */
     async addCriticalRecord(address: string, recordType: string, content: string): Promise<any> {
-        return this.client.getProvider().post(`/api/smart-accounts/${address}/records`, {
+        return this.client.transactions.createCriticalRecord({
+            from: address,
             recordType,
-            content
+            record: content,
         });
     }
 
@@ -57,8 +59,12 @@ export class SmartAccountManager {
      * Transfers funds between PBFT and DPOS chains
      */
     async transferBetweenChains(address: string, amount: number | bigint, direction: 'to_dpos' | 'from_dpos'): Promise<any> {
+        const numericAmount = Number(amount);
+        if (!Number.isSafeInteger(numericAmount) || numericAmount <= 0) {
+            throw new Error('Cross-chain amount must be a positive safe integer in proton');
+        }
         return this.client.getProvider().post(`/api/smart-accounts/${address}/transfer`, {
-            amount: amount.toString(),
+            amount: numericAmount,
             direction
         });
     }
@@ -67,7 +73,8 @@ export class SmartAccountManager {
      * Checks account status and blocking reason
      */
     async getAccountStatus(address: string): Promise<any> {
-        return this.client.getProvider().get(`/api/smart-accounts/${address}/status`);
+        const response = await this.client.getProvider().get<{ status: any }>(`/api/smart-accounts/${address}/status`);
+        return response.status;
     }
 
     /**
@@ -98,20 +105,21 @@ export class SmartAccountManager {
      * Get billing summary for all accounts
      */
     async getBillingSummary(): Promise<any> {
-        return this.client.getProvider().get('/api/smart-accounts/billing/summary');
+        throw new Error('The engine does not expose a global smart-account billing summary endpoint.');
     }
 
     /**
      * Get all blocked accounts
      */
     async getBlockedAccounts(): Promise<any> {
-        return this.client.getProvider().get('/api/smart-accounts/blocked');
+        throw new Error('The engine does not expose a blocked smart-account listing endpoint.');
     }
 
     /**
      * Get payment history for an account
      */
     async getPaymentHistory(address: string): Promise<any> {
-        return this.client.getProvider().get(`/api/smart-accounts/${address}/payments`);
+        const response = await this.getBillingInfo(address);
+        return response.paymentHistory ?? [];
     }
 }

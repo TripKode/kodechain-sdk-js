@@ -50,6 +50,7 @@ import { KodeChainClient } from '@kodechain/sdk-ts';
 // 1. Initialize Client
 const client = new KodeChainClient({
   nodeUrl: 'http://34.28.74.25:8084',
+  network: 'testnet',
   defaultConsensus: 'DPOS',
 });
 
@@ -94,7 +95,33 @@ console.log(`Address: ${wallet.address}`);
 
 // Sign a message (Quantum-Resistant)
 const signature = await wallet.sign("Secure data package");
+
+// Transactions use the engine's canonical ML-DSA signing format.
+// The wallet's address must already exist on the node.
+const submitted = await wallet.sendTransaction(
+  '0xRecipientAddress...',
+  '1000000000000000000' // exact proton amount
+);
+console.log(submitted.transaction?.hash);
 ```
+
+For a new account use `await client.auth.signup()`; it creates the smart account
+and makes the wallet active for the SDK signer. Set `network` explicitly when
+targeting `mainnet` or `localnet`. Chain IDs are selected from that network
+(`1/2`, `1001/1002`, or `2001/2002`).
+
+Local development example:
+
+```typescript
+const client = new KodeChainClient({ nodeUrl: 'http://127.0.0.1:8084', network: 'localnet' });
+const wallet = await client.auth.signup();
+await client.faucet.requestFunds(wallet.address);
+await wallet.sendTransaction('0xRecipientAddress...', '1000000000000000000');
+```
+
+The client retries and fails over for safe reads only. A write that times out is
+reported to the caller without resending, because the node may already have
+accepted it.
 
 ### 2. Smart Contract Interaction
 Deploy contracts or interact with existing ones using the DVM.
@@ -110,28 +137,32 @@ const tx = await contract.call('transfer', ['0xRecipient...', '1000n'], {
   caller: wallet.address
 });
 
-// Query a view function
-const balance = await contract.view('balanceOf', [wallet.address]);
+// The current engine has no static/read-only contract-call endpoint.
+// contract.view() and client.dvm.query() reject explicitly for that reason.
 ```
 
 ### 3. Smart Account Operations
 Manage hybrid balances and cross-chain transfers.
 
 ```typescript
-import { SmartAccountManager } from '@kodechain/sdk-ts';
+import { SmartAccount } from '@kodechain/sdk-ts';
 
-const manager = new SmartAccountManager(client);
-const account = await manager.getAccount('0xAddress...');
+const account = new SmartAccount(wallet.address, client);
 
 // Transfer KDC from DPOS to PBFT chain
-await account.transferCrossChain('5000n', 'DPOS', 'PBFT');
+await account.transferCrossChain('5000', 'from_dpos');
 
-// Register a critical record on PBFT
+// Submit a signed critical record to PBFT
 await account.registerCriticalRecord({
   type: 'AUDIT_LOG',
   data: { action: 'LOGIN', result: 'SUCCESS' }
 });
 ```
+
+Browser builds use Web APIs for byte conversion and do not require Node's
+`Buffer` global. When serving the engine to a browser, configure
+`KODECHAIN_CORS_ORIGINS` on the node with the allowed site origins; the API
+preflight permits `X-Consensus-Type` for chain-scoped reads.
 
 ---
 
@@ -163,22 +194,19 @@ We welcome contributions to the KodeChain SDK!
 
 ## 🚢 Releases (maintainers)
 
-Every push to `master` publishes a **new version to npm automatically**
-(`.github/workflows/publish.yml`): install → test → build → bump →
-`npm publish` → bump commit pushed back with `[skip ci]`.
+GitHub Actions only runs CI (`npm ci`, tests, and build); it never publishes the
+package. Run the release command on this machine, where your npm credentials
+are configured. It checks authentication, runs tests and build, bumps the
+version, then publishes directly to npm. The version bump remains in the local
+working tree for you to commit separately.
 
 ```bash
-git push origin master          # 1.2.0 → 1.2.1 on npm
-git commit -m "feat: ... [release:minor]"   # → 1.3.0 instead
-git commit -m "breaking: ... [release:major]"  # → 2.0.0
+npm run release:patch # or release:minor / release:major
 ```
 
-One-time setup: create an npm **Automation** token (npmjs.com →
-Access Tokens, publish rights on `@kodechain/sdk-ts`, no expiration)
-and add it as repo secret `NPM_TOKEN` (repo Settings → Secrets and
-variables → Actions). Manual fallback from your machine:
-`npm run release[:patch|:minor|:major]` (needs `~/.npmrc` token,
-chmod 600).
+The script uses your local npm login or `.npmrc` credentials. Check the active
+npm identity with `npm whoami --registry=https://registry.npmjs.org` if the
+release command reports an authentication error.
 
 ---
 

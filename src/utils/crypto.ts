@@ -2,13 +2,13 @@ import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { randomBytes } from '@noble/hashes/utils.js';
-import { Buffer } from 'buffer';
+import { bytesToHex, hexToBytes, utf8Bytes, utf8String } from './bytes';
 
 /**
  * Helper to convert string to Uint8Array using UTF-8 encoding.
  */
 function utf8ToBytes(str: string): Uint8Array {
-    return Buffer.from(str, 'utf8');
+    return utf8Bytes(str);
 }
 
 /**
@@ -106,7 +106,7 @@ export function generateQuantumHash(data: string | Uint8Array): Uint8Array {
     let bytes: Uint8Array;
     if (typeof data === 'string') {
         if (data.startsWith('0x')) {
-            bytes = Buffer.from(data.slice(2), 'hex');
+            bytes = hexToBytes(data.slice(2));
         } else {
             bytes = utf8ToBytes(data);
         }
@@ -123,7 +123,7 @@ export function generateQuantumHash(data: string | Uint8Array): Uint8Array {
  * Generate a quantum hash in hex format
  */
 export function generateQuantumHashHex(data: string | Uint8Array): string {
-    return '0x' + Buffer.from(generateQuantumHash(data)).toString('hex');
+    return '0x' + bytesToHex(generateQuantumHash(data));
 }
 
 /**
@@ -133,7 +133,7 @@ export function generateQuantumHashHex(data: string | Uint8Array): string {
  */
 export function generateQuantumHashTagged(domain: string, data: string | Uint8Array): Uint8Array {
     const bytes: Uint8Array = typeof data === 'string'
-        ? (data.startsWith('0x') ? Buffer.from(data.slice(2), 'hex') : utf8ToBytes(data))
+        ? (data.startsWith('0x') ? hexToBytes(data.slice(2)) : utf8ToBytes(data))
         : data;
     const sponge = new SpongeHash();
     sponge.absorb(utf8ToBytes(domain));
@@ -148,7 +148,7 @@ export function generateQuantumHashTagged(domain: string, data: string | Uint8Ar
  * Generate a tagged quantum hash in hex format
  */
 export function generateQuantumHashTaggedHex(domain: string, data: string | Uint8Array): string {
-    return '0x' + Buffer.from(generateQuantumHashTagged(domain, data)).toString('hex');
+    return '0x' + bytesToHex(generateQuantumHashTagged(domain, data));
 }
 
 /**
@@ -173,17 +173,17 @@ export function deriveAddressHex(publicKey: Uint8Array): string {
  */
 export function keccak256(data: string | Uint8Array): string {
     const bytes = typeof data === 'string'
-        ? Buffer.from(data.startsWith('0x') ? data.slice(2) : data, 'hex')
+        ? hexToBytes(data)
         : data;
-    return '0x' + Buffer.from(keccak_256(bytes)).toString('hex');
+    return '0x' + bytesToHex(keccak_256(bytes));
 }
 
 /**
  * Encode function signature (first 4 bytes of SHA256 per Node Validator specs)
  */
 export function encodeFunctionSignature(signature: string): string {
-    const hash = sha256(Buffer.from(signature));
-    return '0x' + Buffer.from(hash.slice(0, 4)).toString('hex');
+    const hash = sha256(utf8Bytes(signature));
+    return '0x' + bytesToHex(hash.slice(0, 4));
 }
 
 /**
@@ -191,14 +191,14 @@ export function encodeFunctionSignature(signature: string): string {
  */
 export function randomHex(length: number): string {
     const bytes = randomBytes(length);
-    return '0x' + Buffer.from(bytes).toString('hex');
+    return '0x' + bytesToHex(bytes);
 }
 
 /**
  * Convert string to hex
  */
 export function stringToHex(str: string): string {
-    return '0x' + Buffer.from(str, 'utf8').toString('hex');
+    return '0x' + bytesToHex(utf8Bytes(str));
 }
 
 /**
@@ -206,7 +206,7 @@ export function stringToHex(str: string): string {
  */
 export function hexToString(hex: string): string {
     const stripped = hex.startsWith('0x') ? hex.slice(2) : hex;
-    return Buffer.from(stripped, 'hex').toString('utf8');
+    return utf8String(hexToBytes(stripped));
 }
 
 /**

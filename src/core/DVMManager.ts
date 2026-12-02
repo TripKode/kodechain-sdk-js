@@ -42,18 +42,21 @@ export class DVMManager {
         validateRequired(bytecode, 'bytecode');
 
         const wallet = this.client.auth.isAuthenticated() ? this.client.auth.getWallet() : undefined;
-        const creator = options.creator || wallet?.address || '0x0000000000000000000000000000000000000000';
+        const creator = options.creator || wallet?.address;
+        validateRequired(creator, 'creator');
+        if (options.consensus === 'PBFT') throw new Error('Contract deployment is currently supported on DPOS only.');
+        if ((options.constructorArgs?.length ?? 0) > 0 || options.initParams || (options.value && BigInt(options.value) !== 0n)) {
+            throw new Error('The engine deployment endpoint does not execute constructor arguments or payable value.');
+        }
 
-        return this.client.getProvider().post('/api/contracts/deploy', {
+        return this.client.getProvider().post('/api/contract/deploy', {
             creator,
             bytecode,
-            abi,
+            abi: abi ? JSON.stringify(abi) : undefined,
             name: options.name,
             version: options.version,
-            initParams: options.initParams,
-            value: options.value,
-            gasLimit: options.gasLimit,
-            gasPrice: options.gasPrice,
+            gasLimit: options.gasLimit ?? 8_000_000,
+            gasPrice: options.gasPrice ?? 20_000_000_000,
         });
     }
 
@@ -67,8 +70,9 @@ export class DVMManager {
         if (!wallet && !options.caller) {
             throw new Error('Authentication required for contract calls.');
         }
+        if (options.consensus === 'PBFT') throw new Error('The engine contract call endpoint currently executes on DPOS only.');
 
-        return this.client.getProvider().post('/api/contracts/call', {
+        return this.client.getProvider().post('/api/contract/call', {
             contract_address: address,
             caller: options.caller || wallet?.address,
             function: functionName,
@@ -83,11 +87,9 @@ export class DVMManager {
      * Static call (query) - read-only execution
      */
     async query(address: string, functionName: string, params?: string): Promise<any> {
-        return this.client.getProvider().post('/api/contracts/call', {
-            contract_address: address,
-            caller: '0x0000000000000000000000000000000000000000',
-            function: functionName,
-            parameters: params,
-        });
+        void address;
+        void functionName;
+        void params;
+        throw new Error('The engine does not expose a static/read-only contract call endpoint.');
     }
 }

@@ -5,10 +5,12 @@
 import { KodeChainClient } from '../core';
 import {
     Transaction as ITransaction,
-    TransactionReceipt,
+    TransactionInclusion,
+    TransactionSubmission,
     TransactionStatusInfo,
 } from '../types';
 import { CONSTANTS } from '../utils';
+import { NetworkError } from '../errors';
 
 export class Transaction implements ITransaction {
     public hash: string;
@@ -41,53 +43,53 @@ export class Transaction implements ITransaction {
     /**
      * Send the transaction
      */
-    async send(): Promise<TransactionReceipt> {
-        const txData = {
+    async send(): Promise<TransactionSubmission> {
+        if (this.consensus !== 'DPOS') {
+            throw new Error('TransactionBuilder supports signed native transfers on DPOS; use createCriticalRecord for PBFT.');
+        }
+        if (this.data && this.data !== '0x') {
+            throw new Error('Custom transfer data is not supported by the engine transaction builder.');
+        }
+        const response = await this.client.transactions.createTransfer({
             from: this.from,
             to: this.to,
-            value: this.value,
-            data: this.data,
+            amountProton: this.value,
             gasLimit: this.gasLimit,
             gasPrice: this.gasPrice,
-            consensus: this.consensus,
-        };
-
-        const receipt = await this.client
-            .getProvider()
-            .post<TransactionReceipt>('/api/transactions/send', txData);
-
-        this.hash = receipt.transactionHash;
-        return receipt;
+        });
+        this.hash = response.transaction!.hash;
+        return response;
     }
 
     /**
      * Wait for transaction confirmation
      */
-    async wait(confirmations: number = CONSTANTS.DEFAULT_CONFIRMATIONS): Promise<TransactionReceipt> {
+    async wait(confirmations: number = CONSTANTS.DEFAULT_CONFIRMATIONS, timeoutMs = CONSTANTS.TRANSACTION_TIMEOUT): Promise<TransactionInclusion> {
         if (!this.hash) {
             throw new Error('Transaction not sent yet');
         }
 
-        let currentConfirmations = 0;
-        const pollInterval = 2000; // 2 seconds
-
-        while (currentConfirmations < confirmations) {
+        const startedAt = Date.now();
+        while (Date.now() - startedAt < timeoutMs) {
             const status = await this.getStatus();
 
             if (status.status === 'failed' || status.status === 'reverted') {
                 throw new Error(`Transaction ${status.status}: ${this.hash}`);
             }
 
-            if (status.status === 'confirmed') {
-                currentConfirmations = status.confirmations;
+            if (status.status === 'confirmed' && (status.confirmations ?? 0) >= confirmations) {
+                return {
+                    status: 'confirmed',
+                    transactionHash: this.hash,
+                    blockNumber: status.blockNumber!,
+                    blockHash: status.blockHash!,
+                    confirmations: status.confirmations,
+                    consensus: this.consensus,
+                };
             }
-
-            if (currentConfirmations < confirmations) {
-                await this.delay(pollInterval);
-            }
+            await this.delay(1000);
         }
-
-        return this.getReceipt();
+        throw new Error(`Timed out waiting for transaction inclusion: ${this.hash}`);
     }
 
     /**
@@ -101,22 +103,39 @@ export class Transaction implements ITransaction {
             };
         }
 
-        return this.client
-            .getProvider()
-            .get<TransactionStatusInfo>(`/api/transactions/${this.hash}/status`);
+        try {
+            const pending = await this.client.getProvider().get<{
+                success: boolean;
+                transaction?: { hash: string };
+            }>('/api/transaction/get', { params: { hash: this.hash } });
+            if (pending.success && pending.transaction) {
+                return { status: 'pending', confirmations: 0 };
+            }
+        } catch (error) {
+            // The engine's lookup searches mempool only; continue with block history.
+            if (!(error instanceof NetworkError) || error.details?.status !== 404) throw error;
+        }
+
+        const found = await this.client.explorer.findTransaction(this.hash, [this.consensus]);
+        if (!found) return { status: 'unknown', confirmations: 0 };
+        const height = await this.client.getBlockHeight(this.consensus);
+        return {
+            status: 'confirmed',
+            confirmations: Math.max(0, height - found.block),
+            blockNumber: found.block,
+            blockHash: found.blockHash,
+        };
     }
 
     /**
      * Get transaction receipt
      */
-    async getReceipt(): Promise<TransactionReceipt> {
+    async getReceipt(): Promise<never> {
         if (!this.hash) {
             throw new Error('Transaction not sent yet');
         }
 
-        return this.client
-            .getProvider()
-            .get<TransactionReceipt>(`/api/transactions/${this.hash}/receipt`);
+        throw new Error('The engine does not expose transaction receipts. Use wait() to obtain block inclusion details.');
     }
 
     private delay(ms: number): Promise<void> {

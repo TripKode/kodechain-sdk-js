@@ -38,8 +38,8 @@ describe('Full Flow Integration', () => {
         });
 
         mockProvider.post.mockImplementation(async (url, data: any) => {
-            if (url === '/api/contracts/deploy') return { success: true, contractAddress: '0xABC' };
-            if (url === '/api/contracts/call') return { success: true, hash: '0xTX' };
+            if (url === '/api/contract/deploy') return { success: true, contractAddress: '0xABC' };
+            if (url === '/api/contract/call') return { success: true, execution: { success: true } };
             if (url === '/api/gas/estimate') {
                 return {
                     estimatedGas: 21000,
@@ -91,7 +91,7 @@ describe('Full Flow Integration', () => {
 
         // 6. Call Contract
         const callOptions = { contractAddress, caller: address, function: 'set(uint256)', parameters: '00...01' };
-        mockProvider.post.mockResolvedValue({ success: true, hash: '0xTX' });
+        mockProvider.post.mockResolvedValue({ success: true, execution: { success: true } });
         const callResult = await client.dvm.call(callOptions.contractAddress, callOptions.function, callOptions.parameters, callOptions as any);
         expect(callResult.success).toBe(true);
 

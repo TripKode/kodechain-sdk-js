@@ -1,5 +1,5 @@
-import { Buffer } from 'buffer';
 import { generateQuantumHash } from './crypto';
+import { bytesToHex, hexToBytes, utf8Bytes, utf8String } from './bytes';
 
 /**
  * ABICoder handles encoding and decoding of parameters for KodeChain smart contracts.
@@ -26,7 +26,7 @@ export class ABICoder {
         // Normalize signature (remove spaces)
         const normalized = functionSignature.replace(/\s/g, '');
         const hash = generateQuantumHash(normalized);
-        return Buffer.from(hash.slice(0, 4)).toString('hex');
+        return bytesToHex(hash.slice(0, 4));
     }
 
     /**
@@ -53,7 +53,7 @@ export class ABICoder {
             return this.encodeString(param);
         } else if (typeof param === 'boolean') {
             return this.encodeBool(param);
-        } else if (Buffer.isBuffer(param) || param instanceof Uint8Array) {
+        } else if (param instanceof Uint8Array) {
             return this.encodeBytes(param);
         }
         throw new Error(`Unsupported parameter type: ${typeof param}`);
@@ -74,17 +74,17 @@ export class ABICoder {
     }
 
     private static encodeString(str: string): string {
-        const bytes = Buffer.from(str, 'utf8');
+        const bytes = utf8Bytes(str);
         // For now, KodeChain ABI treats strings as fixed-length blobs or simple padded values
         // In many simple systems, it's just the bytes padded to 32 bytes or 
         // a length-prefixed structure.
         // Based on the Node Validator, it seems to prefer 32-byte chunks.
-        const hex = bytes.toString('hex').padEnd(64, '0');
+        const hex = bytesToHex(bytes).padEnd(64, '0');
         return hex;
     }
 
     private static encodeBytes(data: Uint8Array): string {
-        const hex = Buffer.from(data).toString('hex').padEnd(64, '0');
+        const hex = bytesToHex(data).padEnd(64, '0');
         return hex;
     }
 
@@ -118,8 +118,8 @@ export class ABICoder {
                 return BigInt('0x' + chunk) !== BigInt(0);
             case 'string':
                 // Simple decoding: trim null bytes
-                const bytes = Buffer.from(chunk, 'hex');
-                return bytes.toString('utf8').replace(/\0/g, '');
+                const bytes = hexToBytes(chunk);
+                return utf8String(bytes).replace(/\0/g, '');
             default:
                 return '0x' + chunk;
         }

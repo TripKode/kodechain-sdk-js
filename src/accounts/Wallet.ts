@@ -1,6 +1,7 @@
 import { KodeChainClient } from '../core';
+import type { TransactionSubmission } from '../types';
 import { validateAddress, deriveAddressHex, crypto } from '../utils';
-import { Buffer } from 'buffer';
+import { bytesToHex, hexToBytes, utf8Bytes } from '../utils/bytes';
 
 export class Wallet {
     private client: KodeChainClient;
@@ -32,7 +33,7 @@ export class Wallet {
      */
     static fromSeed(seed: string | Uint8Array, client: KodeChainClient): Wallet {
         const seedBytes = typeof seed === 'string'
-            ? Buffer.from(seed.startsWith('0x') ? seed.slice(2) : seed, 'hex')
+            ? hexToBytes(seed)
             : seed;
 
         if (seedBytes.length !== 32) {
@@ -50,7 +51,7 @@ export class Wallet {
      */
     static fromSecretKey(secretKeyHex: string, client: KodeChainClient): Wallet {
         const secretKeyBytes = typeof secretKeyHex === 'string'
-            ? Buffer.from(secretKeyHex.startsWith('0x') ? secretKeyHex.slice(2) : secretKeyHex, 'hex')
+            ? hexToBytes(secretKeyHex)
             : secretKeyHex;
 
         // ML-DSA-65 secret key is 4032 bytes
@@ -70,7 +71,7 @@ export class Wallet {
      */
     static fromPrivateKey(privateKey: string, client: KodeChainClient): Wallet {
         const keyBytes = typeof privateKey === 'string'
-            ? Buffer.from(privateKey.startsWith('0x') ? privateKey.slice(2) : privateKey, 'hex')
+            ? hexToBytes(privateKey)
             : privateKey;
 
         // Check if it's a seed (32 bytes) or full secret key (4032 bytes)
@@ -91,10 +92,10 @@ export class Wallet {
             throw new Error('Wallet not initialized with a secret key. Cannot sign.');
         }
 
-        const bytes = typeof data === 'string' ? Buffer.from(data) : data;
+        const bytes = typeof data === 'string' ? utf8Bytes(data) : data;
         const signature = crypto.ml_dsa65.sign(bytes, this.secretKey);
 
-        return '0x' + Buffer.from(signature).toString('hex');
+        return '0x' + bytesToHex(signature);
     }
 
     /**
@@ -108,14 +109,14 @@ export class Wallet {
      * Get the secret key in hex
      */
     getPrivateKey(): string | undefined {
-        return this.secretKey ? '0x' + Buffer.from(this.secretKey).toString('hex') : undefined;
+        return this.secretKey ? '0x' + bytesToHex(this.secretKey) : undefined;
     }
 
     /**
      * Get public key in hex
      */
     getPublicKey(): string {
-        return '0x' + Buffer.from(this.publicKey).toString('hex');
+        return '0x' + bytesToHex(this.publicKey);
     }
 
     /**
@@ -124,15 +125,16 @@ export class Wallet {
      * @param amountProton exact amount in proton as decimal string (1 KDC = 1e18)
      * Engine endpoint: POST /api/transaction/create (TRANSFER → DPOS policy)
      */
-    async sendTransaction(to: string, amountProton: string, chain?: 'DPOS' | 'PBFT'): Promise<any> {
+    async sendTransaction(to: string, amountProton: string, chain: 'DPOS' | 'PBFT' = 'DPOS'): Promise<TransactionSubmission> {
         validateAddress(to);
-        void chain;
-        return this.client.getProvider().post('/api/transaction/create', {
-            type: 'transfer',
+        if (chain !== 'DPOS') {
+            throw new Error('Native KDC transfers are routed through DPOS; PBFT accepts critical records only.');
+        }
+        return this.client.transactions.createTransfer({
+            wallet: this,
             from: this.address,
             to,
-            amount_proton: amountProton,
-            gasPrice: 1_000_000_000,
+            amountProton,
         });
     }
 }

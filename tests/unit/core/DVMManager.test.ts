@@ -29,7 +29,7 @@ describe('DVMManager', () => {
         mockProvider.post.mockResolvedValue({ success: true });
 
         await manager.deploy(bytecode, undefined, options as any);
-        expect(mockProvider.post).toHaveBeenCalledWith('/api/contracts/deploy', expect.objectContaining({
+        expect(mockProvider.post).toHaveBeenCalledWith('/api/contract/deploy', expect.objectContaining({
             bytecode,
             creator: '0x123',
             name: 'Test'
@@ -43,22 +43,16 @@ describe('DVMManager', () => {
         mockProvider.post.mockResolvedValue({ success: true });
 
         await manager.call(address, signature, undefined, options as any);
-        expect(mockProvider.post).toHaveBeenCalledWith('/api/contracts/call', expect.objectContaining({
+        expect(mockProvider.post).toHaveBeenCalledWith('/api/contract/call', expect.objectContaining({
             contract_address: address,
             function: signature
         }));
     });
 
-    it('should query a contract', async () => {
+    it('should reject read-only calls when the node has no query endpoint', async () => {
         const address = '0x1234567890123456789012345678901234567890';
-        const signature = 'test()';
-        mockProvider.post.mockResolvedValue({ success: true });
-
-        await manager.query(address, signature);
-        expect(mockProvider.post).toHaveBeenCalledWith('/api/contracts/call', expect.objectContaining({
-            contract_address: address,
-            function: signature
-        }));
+        await expect(manager.query(address, 'test()')).rejects.toThrow('does not expose a static/read-only contract call endpoint');
+        expect(mockProvider.post).not.toHaveBeenCalled();
     });
 
     it('should get contract state', async () => {

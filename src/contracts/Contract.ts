@@ -9,10 +9,24 @@ import {
     CallOptions,
     ContractState,
     ContractInfo,
-    ContractEvent,
-    TransactionReceipt,
 } from '../types';
-import { validateRequired, validateAddress, DEFAULT_CONSENSUS } from '../utils';
+import { validateRequired, validateAddress, ABICoder } from '../utils';
+
+export interface ContractCallResult {
+    success: boolean;
+    contract_address: string;
+    caller: string;
+    function?: string;
+    execution: {
+        success: boolean;
+        gas_used: number;
+        gas_remaining: number;
+        return_data: string;
+        error?: string;
+    };
+    transaction?: { hash: string };
+    timestamp: string;
+}
 
 export class Contract extends EventEmitter {
     public readonly address: string;
@@ -34,101 +48,57 @@ export class Contract extends EventEmitter {
         functionName: string,
         params: any[] = [],
         options?: CallOptions
-    ): Promise<TransactionReceipt> {
+    ): Promise<ContractCallResult> {
         validateRequired(options?.caller, 'caller');
-
-        const data = {
-            contractAddress: this.address,
-            functionName,
-            params,
-            caller: options!.caller,
-            value: options?.value,
-            gasLimit: options?.gasLimit,
-            gasPrice: options?.gasPrice,
-            consensus: options?.consensus || DEFAULT_CONSENSUS,
-        };
-
-        const receipt = await this.client
-            .getProvider()
-            .post<TransactionReceipt>('/api/contracts/call', data);
-
-        // Emit events from logs
-        if (receipt.logs && this.abi) {
-            this.emitEventsFromLogs(receipt);
+        if (options?.consensus === 'PBFT') {
+            throw new Error('The engine contract call endpoint currently executes on DPOS only.');
+        }
+        const value = options?.value ? Number(options.value) : 0;
+        if (!Number.isSafeInteger(value) || value < 0) {
+            throw new Error('Contract call value must be a non-negative safe integer in proton');
         }
 
-        return receipt;
+        const data = {
+            contract_address: this.address,
+            function: functionName,
+            parameters: ABICoder.encodeParameters(params),
+            caller: options!.caller,
+            value,
+            gas_limit: options?.gasLimit,
+            gas_price: options?.gasPrice,
+        };
+
+        return this.client
+            .getProvider()
+            .post<ContractCallResult>('/api/contract/call', data);
     }
 
     /**
      * Read a view/pure function (does not modify state)
      */
     async view(functionName: string, params: any[] = []): Promise<any> {
-        const data = {
-            contractAddress: this.address,
-            functionName,
-            params,
-        };
-
-        const response = await this.client
-            .getProvider()
-            .post<{ result: any }>('/api/contracts/view', data);
-
-        return response.result;
+        void functionName;
+        void params;
+        throw new Error('The engine does not expose a static/read-only contract call endpoint.');
     }
 
     /**
      * Get contract state
      */
     async getState(): Promise<ContractState> {
-        return this.client.getProvider().get<ContractState>(`/api/contracts/${this.address}/state`);
+        const response = await this.client.getProvider().get<{ state: ContractState }>(
+            `/api/contract/state/${this.address}`
+        );
+        return response.state;
     }
 
     /**
      * Get contract information
      */
     async getInfo(): Promise<ContractInfo> {
-        return this.client.getProvider().get<ContractInfo>(`/api/contracts/${this.address}/info`);
-    }
-
-    /**
-     * Emit events from transaction logs
-     */
-    private emitEventsFromLogs(receipt: TransactionReceipt): void {
-        if (!this.abi) return;
-
-        for (const log of receipt.logs) {
-            // Find matching event in ABI
-            const eventAbi = this.abi.find(
-                (entry) => entry.type === 'event' && this.matchesEventSignature(entry, log)
-            );
-
-            if (eventAbi && eventAbi.name) {
-                const event: ContractEvent = {
-                    eventName: eventAbi.name,
-                    blockNumber: receipt.blockNumber,
-                    transactionHash: receipt.transactionHash,
-                    args: this.decodeEventArgs(eventAbi, log),
-                    raw: {
-                        data: log.data,
-                        topics: log.topics,
-                    },
-                };
-
-                this.emit(eventAbi.name, event);
-            }
-        }
-    }
-
-    private matchesEventSignature(_eventAbi: any, _log: any): boolean {
-        // Simplified event matching
-        // In production, properly hash event signature and compare with log.topics[0]
-        return true;
-    }
-
-    private decodeEventArgs(_eventAbi: any, _log: any): any[] {
-        // Simplified event decoding
-        // In production, properly decode based on ABI types
-        return [];
+        const response = await this.client.getProvider().get<{ contract: ContractInfo }>(
+            `/api/contract/${this.address}`
+        );
+        return response.contract;
     }
 }

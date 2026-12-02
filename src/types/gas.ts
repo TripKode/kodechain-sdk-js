@@ -28,7 +28,7 @@ export interface GasEstimation {
     estimatedCost: string;
     breakdown: {
         baseCost: number;
-        dataCost: number;
+        dataCost?: number;
         executionCost: number;
     };
 }

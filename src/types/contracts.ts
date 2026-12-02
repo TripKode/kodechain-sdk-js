@@ -46,27 +46,27 @@ export interface CallOptions {
 export interface ContractMetadata {
     name?: string;
     version?: string;
-    creator: string;
-    deployedAt: number;
-    bytecodeHash: string;
+    creator?: string;
+    deployedAt?: number | string;
+    bytecodeHash?: string;
 }
 
 export interface ContractState {
-    address: string;
-    balance: string;
-    codeSize: number;
-    storage: Record<string, string>;
-    metadata: ContractMetadata;
+    storage?: string | Record<string, string>;
+    balance?: string | number;
+    nonce?: number;
+    [key: string]: unknown;
 }
 
 export interface ContractInfo {
     address: string;
-    creator: string;
-    deployedAt: number;
+    creator?: string;
+    deployedAt?: number | string;
     name?: string;
     version?: string;
-    consensus?: ConsensusType;
     type?: string;
+    description?: string;
+    consensus?: ConsensusType;
     is_active?: boolean;
     functions?: any[];
     events?: any[];

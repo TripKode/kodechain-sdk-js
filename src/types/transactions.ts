@@ -41,11 +41,34 @@ export interface TransactionReceipt {
     timestamp?: number;
 }
 
-export type TransactionStatus = 'pending' | 'confirmed' | 'failed' | 'reverted';
+export type TransactionStatus = 'pending' | 'confirmed' | 'failed' | 'reverted' | 'unknown';
 
 export interface TransactionStatusInfo {
     status: TransactionStatus;
     confirmations: number;
     blockNumber?: number;
     timestamp?: number;
+    blockHash?: string;
+}
+
+export interface TransactionSubmission {
+    success: boolean;
+    transaction?: {
+        hash: string;
+        from: string;
+        to: string;
+        amount_proton?: string;
+        nonce?: number;
+        type: string;
+    };
+    error?: string;
+}
+
+export interface TransactionInclusion {
+    status: 'confirmed';
+    transactionHash: string;
+    blockNumber: number;
+    blockHash: string;
+    confirmations: number;
+    consensus: ConsensusType;
 }

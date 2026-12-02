@@ -2,21 +2,18 @@
  * HTTP Provider for KodeChain API communication
  *
  * FASE 4 — Red Auto-Organizada: Failover Multi-RPC.
- * El Provider acepta una LISTA de endpoints y rota de forma atómica al
- * siguiente nodo vivo ante errores de conectividad (VM apagada a $0, SIM
- * celular caída, reinicio de validador). La rotación es transparente para
- * la capa de aplicación: la misma petición se retransmite contra el
- * siguiente nodo sin propagar el error a la UI.
+ * El Provider acepta una LISTA de endpoints y permite failover seguro para
+ * lecturas. Las escrituras nunca se retransmiten automáticamente porque un
+ * timeout no permite saber si el nodo ya aplicó la operación.
  *
  * - Conexión inicial: `selectFastestNode()` sondea /api/node/health en
  *   paralelo y apunta al nodo con MENOR latencia (round-trip).
- * - Rotación: ConnectionError/TimeoutError marcan el nodo caído y avanzan
- *   el puntero; los errores HTTP (4xx/5xx) NO rotan — el nodo responde,
- *   es un error de aplicación.
+ * - Rotación: solo GET/HEAD/OPTIONS hacen failover. Los 4xx no se reintentan.
+ *   Los errores 5xx sí pueden reintentarse en lecturas.
  * - Resurrección: si TODOS los nodos aparecen caídos, se re-sondea la
  *   lista una vez antes de rendirse.
- * - Back-compat: con una sola URL el comportamiento es el histórico
- *   (retry con backoff contra el mismo nodo).
+ * - Cada petición fija su URL de destino para no asociar fallos concurrentes
+ *   al nodo equivocado.
  */
 
 import axios, { AxiosInstance, AxiosRequestConfig, AxiosError } from 'axios';
@@ -163,36 +160,57 @@ export class Provider {
         return this.request<T>({ ...config, method: 'DELETE', url });
     }
 
-    private async request<T>(config: AxiosRequestConfig, attempt: number = 0): Promise<T> {
+    private async request<T>(config: AxiosRequestConfig, attempt: number = 0, attempted: Set<number> = new Set(), reprobed = false): Promise<T> {
+        const method = (config.method || 'GET').toUpperCase();
+        const safeRead = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
+        if (safeRead && this.nodes.every((node) => !node.alive)) {
+            await this.probeAllNodes();
+        }
+        const nodeIndex = this.chooseNodeIndex(attempted);
+        const node = this.nodes[nodeIndex];
+        const pinnedConfig = { ...config, baseURL: node.url };
         try {
-            const response = await this.client.request<T>(config);
+            const response = await this.client.request<T>(pinnedConfig);
             return response.data;
         } catch (error) {
-            // FASE 4 — Failover multi-RPC: error de conectividad = nodo
-            // caído (no un error de aplicación). Marcar, rotar al siguiente
-            // nodo VIVO y retransmitir la misma petición de forma atómica.
-            if (
-                this.nodes.length > 1 &&
-                this.isConnectivityError(error) &&
-                attempt < this.maxRotationAttempts()
-            ) {
-                this.markCurrentNodeDead();
-                if (this.rotateToNextAliveNode()) {
-                    this.syncBaseURL();
-                    return this.request<T>(config, attempt + 1);
-                }
-                // Todos marcados caídos → re-sonda de resurrección (una vez)
-                // y reintenta sobre cualquier nodo que haya revivido.
-                await this.probeAllNodes();
-                if (this.rotateToNextAliveNode()) {
-                    this.syncBaseURL();
-                    return this.request<T>(config, attempt + 1);
-                }
+            if (!safeRead) {
+                if (this.isConnectivityError(error)) this.markNodeDead(nodeIndex);
+                throw error;
             }
 
-            if (attempt < this.retries && this.shouldRetry(error)) {
+            if (this.isConnectivityError(error)) {
+                this.markNodeDead(nodeIndex);
+                attempted.add(nodeIndex);
+                const next = this.findAliveUnattempted(attempted);
+                if (next >= 0) {
+                    this.currentIndex = next;
+                    this.syncBaseURL();
+                    return this.request<T>(config, attempt + 1, attempted, reprobed);
+                }
+
+                if (!reprobed) {
+                    await this.probeAllNodes();
+                    const revived = this.findAliveUnattempted(attempted);
+                    if (revived >= 0) {
+                        this.currentIndex = revived;
+                        this.syncBaseURL();
+                        return this.request<T>(config, attempt + 1, attempted, true);
+                    }
+                }
+
+                // Preserve bounded retries for a single configured RPC.
+                if (this.nodes.length === 1 && attempt < this.retries) {
+                    await this.delay(CONSTANTS.RETRY_DELAY * (attempt + 1));
+                    this.nodes[0].alive = true;
+                    return this.request<T>(config, attempt + 1, new Set(), reprobed);
+                }
+                throw error;
+            }
+
+            const status = (error as any)?.details?.status;
+            if (status >= 500 && attempt < this.retries) {
                 await this.delay(CONSTANTS.RETRY_DELAY * (attempt + 1));
-                return this.request<T>(config, attempt + 1);
+                return this.request<T>(config, attempt + 1, new Set(), reprobed);
             }
             throw error;
         }
@@ -219,26 +237,27 @@ export class Provider {
         return false;
     }
 
-    /** Presupuesto de rotación: cada nodo vivo puede recibir la petición una vez. */
-    private maxRotationAttempts(): number {
-        return this.nodes.length;
+    private chooseNodeIndex(attempted: Set<number>): number {
+        if (!attempted.has(this.currentIndex) && this.nodes[this.currentIndex].alive) return this.currentIndex;
+        const next = this.findAliveUnattempted(attempted);
+        return next >= 0 ? next : this.currentIndex;
     }
 
-    private markCurrentNodeDead(): void {
-        this.nodes[this.currentIndex].alive = false;
-        this.nodes[this.currentIndex].latencyMs = null;
-    }
-
-    /** Puntero atómico al siguiente nodo vivo (búsqueda circular). */
-    private rotateToNextAliveNode(): boolean {
-        for (let step = 1; step <= this.nodes.length; step++) {
-            const idx = (this.currentIndex + step) % this.nodes.length;
-            if (this.nodes[idx].alive) {
-                this.currentIndex = idx;
-                return true;
-            }
+    private findAliveUnattempted(attempted: Set<number>): number {
+        for (let step = 0; step < this.nodes.length; step++) {
+            const index = (this.currentIndex + step) % this.nodes.length;
+            if (this.nodes[index].alive && !attempted.has(index)) return index;
         }
-        return false;
+        return -1;
+    }
+
+    private markNodeDead(index: number): void {
+        this.nodes[index].alive = false;
+        this.nodes[index].latencyMs = null;
+        if (this.currentIndex === index) {
+            const next = this.nodes.findIndex((node, candidate) => candidate !== index && node.alive);
+            if (next >= 0) this.currentIndex = next;
+        }
     }
 
     private syncBaseURL(): void {
@@ -305,20 +324,6 @@ export class Provider {
         this.currentIndex = best;
         this.syncBaseURL();
         return this.nodes[best].url;
-    }
-
-    private shouldRetry(error: any): boolean {
-        // Retry on network errors and 5xx server errors
-        if (error instanceof NetworkError) {
-            return true;
-        }
-        if (error instanceof TimeoutError) {
-            return true;
-        }
-        if (error instanceof ConnectionError) {
-            return true;
-        }
-        return false;
     }
 
     private delay(ms: number): Promise<void> {

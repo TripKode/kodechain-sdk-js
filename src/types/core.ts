@@ -3,6 +3,7 @@
  */
 
 export type ConsensusType = 'DPOS' | 'PBFT';
+export type NetworkName = 'mainnet' | 'testnet' | 'localnet';
 
 export interface ClientConfig {
     nodeUrl: string;
@@ -14,6 +15,8 @@ export interface ClientConfig {
      * Si se provee, gana sobre `nodeUrl`; si no, se usa [nodeUrl].
      */
     nodeUrls?: string[];
+    /** Network whose genesis and chain IDs the client is targeting. Defaults to testnet. */
+    network?: NetworkName;
     defaultConsensus?: ConsensusType;
     timeout?: number;
     retries?: number;
@@ -21,34 +24,31 @@ export interface ClientConfig {
 }
 
 export interface NodeInfo {
-    version: string;
-    chainId: string;
-    nodeType: 'bootstrap' | 'pbft' | 'dpos';
-    uptime: number;
-    peers: number;
-    syncStatus: {
-        dpos: { height: number; syncing: boolean };
-        pbft: { height: number; syncing: boolean };
-    };
+    node_id: string;
+    port: string | number;
+    uptime: string;
+    smart_accounts: number;
+    mempool_stats: Record<string, unknown>;
+    p2p_stats: Record<string, unknown>;
+    timestamp: string;
 }
 
 export interface HealthStatus {
     status: 'healthy' | 'degraded' | 'unhealthy';
-    checks: {
-        api: boolean;
-        dpos: boolean;
-        pbft: boolean;
-        database: boolean;
-    };
+    checks: Record<string, string>;
     timestamp: string;
 }
 
 export interface Block {
-    number: number;
+    index: number;
     hash: string;
-    parentHash: string;
-    timestamp: number;
-    transactions: string[];
+    previousHash: string;
+    timestamp: string;
+    transactions: Array<Record<string, unknown>>;
     validator: string;
-    consensus: ConsensusType;
+    validatorAddress?: string;
+    validatorNodeId?: string;
+    validatorPublicKey?: string;
+    type: string;
+    consensusType?: ConsensusType;
 }

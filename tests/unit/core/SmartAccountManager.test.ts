@@ -32,19 +32,20 @@ describe('SmartAccountManager', () => {
         mockProvider.get.mockResolvedValue({ success: true, billingInfo: mockBilling });
 
         const result = await manager.getBillingInfo(address);
-        expect(result.billingInfo).toEqual(mockBilling);
+        expect(result).toEqual(mockBilling);
         expect(mockProvider.get).toHaveBeenCalledWith(`/api/smart-accounts/${address}/billing`);
     });
 
     it('should add a critical record', async () => {
         const address = '0x123';
-        mockProvider.post.mockResolvedValue({ success: true });
+        const createCriticalRecord = jest.spyOn(client.transactions, 'createCriticalRecord').mockResolvedValue({ success: true });
 
         const result = await manager.addCriticalRecord(address, 'LOG', 'Content');
         expect(result.success).toBe(true);
-        expect(mockProvider.post).toHaveBeenCalledWith(`/api/smart-accounts/${address}/records`, {
+        expect(createCriticalRecord).toHaveBeenCalledWith({
+            from: address,
             recordType: 'LOG',
-            content: 'Content'
+            record: 'Content',
         });
     });
 
@@ -64,7 +65,7 @@ describe('SmartAccountManager', () => {
 
         await manager.transferBetweenChains(address, 1000n, 'to_dpos');
         expect(mockProvider.post).toHaveBeenCalledWith(`/api/smart-accounts/${address}/transfer`, {
-            amount: '1000',
+            amount: 1000,
             direction: 'to_dpos'
         });
     });

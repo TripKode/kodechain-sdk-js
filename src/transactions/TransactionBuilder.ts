@@ -4,7 +4,7 @@
 
 import { KodeChainClient } from '../core';
 import { Transaction } from './Transaction';
-import { TransactionReceipt, ConsensusType } from '../types';
+import { TransactionSubmission, ConsensusType } from '../types';
 import { validateAddress, validateAmount, DEFAULT_CONSENSUS, CONSTANTS } from '../utils';
 import { ValidationError } from '../errors';
 
@@ -101,11 +101,14 @@ export class TransactionBuilder {
             consensus: this._consensus || DEFAULT_CONSENSUS,
         };
 
-        const response = await this.client
-            .getProvider()
-            .post<{ gasEstimate: number }>('/api/transactions/estimate-gas', estimateData);
-
-        return response.gasEstimate;
+        const response = await this.client.gas.estimateGas({
+            from: estimateData.from,
+            to: estimateData.to,
+            value: estimateData.value,
+            data: estimateData.data,
+            consensusType: estimateData.consensus,
+        });
+        return response.safeGasLimit;
     }
 
     /**
@@ -131,7 +134,7 @@ export class TransactionBuilder {
     /**
      * Build and send the transaction
      */
-    async send(): Promise<TransactionReceipt> {
+    async send(): Promise<TransactionSubmission> {
         const tx = this.build();
         return tx.send();
     }

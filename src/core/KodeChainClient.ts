@@ -22,6 +22,13 @@ import { ChainExplorer } from '../explorer/ChainExplorer';
 import { TransactionsManager } from '../transactions/TransactionsManager';
 import { DPOS } from '../consensus/DPOS';
 import { PBFT } from '../consensus/PBFT';
+import { NetworkName } from '../types';
+
+const CHAIN_IDS: Record<NetworkName, Record<ConsensusType, number>> = {
+    mainnet: { DPOS: 1, PBFT: 2 },
+    testnet: { DPOS: 1001, PBFT: 1002 },
+    localnet: { DPOS: 2001, PBFT: 2002 },
+};
 
 export class KodeChainClient {
     private provider: Provider;
@@ -47,10 +54,14 @@ export class KodeChainClient {
 
         this.config = {
             defaultConsensus: DEFAULT_CONSENSUS,
+            network: 'testnet',
             timeout: CONSTANTS.DEFAULT_TIMEOUT,
             retries: CONSTANTS.DEFAULT_RETRIES,
             ...config,
         };
+        if (!['mainnet', 'testnet', 'localnet'].includes(this.config.network!)) {
+            throw new Error(`Unsupported network "${this.config.network}"`);
+        }
 
         // FASE 4 — Failover multi-RPC: lista de endpoints del clúster.
         // nodeUrls gana si se provee; nodeUrl también acepta comas.
@@ -146,7 +157,10 @@ export class KodeChainClient {
      */
     async connect(): Promise<void> {
         try {
-            await this.getHealth();
+            const health = await this.getHealth();
+            if (health.status !== 'healthy') {
+                throw new Error(`Node health is ${health.status}`);
+            }
             this.connected = true;
         } catch (error) {
             this.connected = false;
@@ -192,13 +206,21 @@ export class KodeChainClient {
 
         // Try /api/sync/height first as it's the standard for the sync layer
         try {
-            const response = await this.provider.get<{ height: number }>(`/api/sync/height?chain=${consensus.toLowerCase()}`);
+        const response = await this.provider.get<{ height: number }>('/api/sync/height', {
+            headers: { 'X-Consensus-Type': consensus },
+        });
             return response.height;
         } catch {
             // Fallback to blockchain status
             const status = await this.getBlockchainStatus();
-            const chainInfo = consensus === 'DPOS' ? status.status.dpos_chain : status.status.pbft_chain;
-            return chainInfo.block_height;
+            const body = status.status ?? status;
+            const chainInfo = body.dpos_chain
+                ? (consensus === 'DPOS' ? body.dpos_chain : body.pbft_chain)
+                : body.chain;
+            if (!chainInfo || (body.consensus_type && body.consensus_type !== consensus)) {
+                throw new Error(`Node does not expose ${consensus} height`);
+            }
+            return Number(chainInfo.block_height ?? chainInfo.blockHeight);
         }
     }
 
@@ -214,9 +236,11 @@ export class KodeChainClient {
      */
     async getBlock(height: number, chain?: ConsensusType): Promise<Block> {
         const consensus = chain || this.config.defaultConsensus!;
-        return this.provider.get<Block>(
-            `/api/blockchain/block?number=${height}&chain=${consensus.toLowerCase()}`
-        );
+        const response = await this.provider.get<{ block: Block }>('/api/block/get', {
+            params: { number: height },
+            headers: { 'X-Consensus-Type': consensus },
+        });
+        return { ...response.block, consensusType: consensus };
     }
 
     /**
@@ -224,10 +248,13 @@ export class KodeChainClient {
      */
     async getLatestBlock(chain?: ConsensusType): Promise<Block> {
         const consensus = chain || this.config.defaultConsensus!;
-        const response = await this.provider.get<{ blocks: Block[] }>(
-            `/api/blockchain/all-blocks?limit=1&chain=${consensus.toLowerCase()}`
-        );
-        return response.blocks[0];
+        const response = await this.provider.get<{ blocks: Block[] }>('/api/block/all', {
+            params: { limit: 1, offset: 0 },
+            headers: { 'X-Consensus-Type': consensus },
+        });
+        const block = response.blocks[response.blocks.length - 1];
+        if (!block) throw new Error(`No ${consensus} blocks are available`);
+        return { ...block, consensusType: consensus };
     }
 
     /**
@@ -248,6 +275,9 @@ export class KodeChainClient {
         if (b && b.amount) {
             return b.amount.toString();
         }
+
+        if (account.kdcBalance !== undefined) return String(account.kdcBalance);
+        if (account.KDCBalance?.amount !== undefined) return String(account.KDCBalance.amount);
 
         return '0';
     }
@@ -278,5 +308,35 @@ export class KodeChainClient {
      */
     getConfig(): ClientConfig {
         return { ...this.config };
+    }
+
+    getNetwork(): NetworkName {
+        return this.config.network ?? 'testnet';
+    }
+
+    getChainId(consensus: ConsensusType): number {
+        return CHAIN_IDS[this.getNetwork()][consensus];
+    }
+
+    async getAccountNonce(address: string): Promise<number> {
+        const response = await this.provider.get<{ account?: { nonce?: number | string } }>(
+            `/api/smart-accounts/${encodeURIComponent(address)}`
+        );
+        const nonce = Number(response.account?.nonce);
+        if (!Number.isSafeInteger(nonce) || nonce < 0) {
+            throw new Error(`Node returned an invalid nonce for ${address}`);
+        }
+        return nonce;
+    }
+
+    async getAvailableConsensusTypes(): Promise<ConsensusType[]> {
+        const result = await this.getBlockchainStatus();
+        const status = result.status ?? result;
+        if (status.chain && status.consensus_type) {
+            const consensus = String(status.consensus_type).toUpperCase();
+            if (consensus === 'DPOS' || consensus === 'PBFT') return [consensus];
+        }
+        if (status.dpos_chain && status.pbft_chain) return ['DPOS', 'PBFT'];
+        return [this.config.defaultConsensus ?? DEFAULT_CONSENSUS];
     }
 }

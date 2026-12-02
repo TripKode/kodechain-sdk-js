@@ -18,6 +18,7 @@ describe('GasManager', () => {
 
         // Setup client to return mock provider
         mockClient.getProvider.mockReturnValue(mockProvider);
+        mockClient.getConfig.mockReturnValue({ defaultConsensus: 'DPOS' } as any);
 
         gasManager = new GasManager(mockClient);
     });
@@ -75,7 +76,13 @@ describe('GasManager', () => {
 
             const result = await gasManager.estimateGas(mockTx);
             expect(result).toEqual(mockEstimation);
-            expect(mockProvider.post).toHaveBeenCalledWith('/api/gas/estimate', mockTx);
+            expect(mockProvider.post).toHaveBeenCalledWith('/api/gas/estimate', {
+                from: undefined,
+                to: mockTx.to,
+                value: mockTx.value,
+                data: mockTx.data,
+                consensusType: 'DPOS',
+            });
         });
 
         it('should throw GasEstimationError on failure', async () => {
@@ -107,11 +114,11 @@ describe('GasManager', () => {
                 history: []
             };
 
-            mockProvider.get.mockResolvedValue(mockBilling);
+            mockProvider.get.mockResolvedValue({ success: true, billingInfo: mockBilling });
 
             const result = await gasManager.getBilling(address);
             expect(result).toEqual(mockBilling);
-            expect(mockProvider.get).toHaveBeenCalledWith(`/api/gas/billing/${address}`);
+            expect(mockProvider.get).toHaveBeenCalledWith(`/api/smart-accounts/${address}/billing`);
         });
     });
 
@@ -119,22 +126,19 @@ describe('GasManager', () => {
         it('should process billing payment', async () => {
             const address = '0x1234567890123456789012345678901234567890';
             const amount = '1000';
+            const transactionHash = `0x${'a'.repeat(64)}`;
             const mockReceipt = {
                 success: true,
-                amountPaid: amount,
-                remainingDebt: '0',
-                newDPOSBalance: '9000',
-                isBlocked: false,
-                transactionHash: '0xabc'
+                message: 'Payment recorded',
             };
 
             mockProvider.post.mockResolvedValue(mockReceipt);
 
-            const result = await gasManager.payBilling(address, amount);
+            const result = await gasManager.payBilling(address, amount, transactionHash);
             expect(result).toEqual(mockReceipt);
-            expect(mockProvider.post).toHaveBeenCalledWith('/api/gas/billing/pay', {
-                address,
-                amount
+            expect(mockProvider.post).toHaveBeenCalledWith(`/api/smart-accounts/${address}/payments`, {
+                amount: 1000,
+                transactionHash,
             });
         });
     });

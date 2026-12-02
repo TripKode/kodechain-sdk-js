@@ -33,10 +33,10 @@ export class TransactionHistory {
         const explorer = new ChainExplorer(this.client);
         const chains: ConsensusType[] = options?.consensus
             ? [options.consensus]
-            : ['DPOS', 'PBFT'];
+            : await this.client.getAvailableConsensusTypes();
         const moves: Transaction[] = [];
         for (const chain of chains) {
-            const { blocks } = await explorer.listBlocks(chain);
+            const blocks = await explorer.listAllBlocks(chain);
             for (const b of blocks) {
                 if (options?.startBlock !== undefined && b.index < options.startBlock) continue;
                 if (options?.endBlock !== undefined && b.index > options.endBlock) continue;
